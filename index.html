@@ -6166,24 +6166,32 @@ async function hydrateCardImages(){
       try{await imgDB.put(c.id,c.image);}catch(e){console.warn('migrate img failed',c.id,e);}
       // c.image はそのまま使う (画面表示できる状態を維持)
       delete c.__hasImg;
-    }else if(c.__hasImg){
-      // 新形式: localStorage には画像が無い、IndexedDB から復元
+    }else if(!c.image && (c.__hasImg || c.type==='photo' || c.type==='photonote' || (c._snap && c._snap.__hasImg))){
+      // 旧バージョンでフラグを失った写真も、端末内の元データから再取得する。
+      c.__hasImg=true;
       try{
         const dataUrl=await imgDB.get(c.id);
-        if(dataUrl){c.image=dataUrl;}
-        else{
-          // IndexedDB にも無い → 画像が失われている (異常系)
-          console.warn('image missing for card',c.id);
-        }
+        if(dataUrl)c.image=dataUrl;
       }catch(e){console.warn('load img failed',c.id,e);}
-      delete c.__hasImg;
+      // 端末内に無い場合のみ、本人のクラウドバックアップを読み取る。
+      if(!c.image && isStudent() && state.auth && state.auth.token && !c.fromShelf){
+        try{
+          const dataUrl=await cloudGetPhoto(c.id);
+          if(dataUrl && typeof dataUrl==='string' && dataUrl.startsWith('data:image/')){
+            await imgDB.put(c.id,dataUrl);
+            c.image=dataUrl;
+            c._cloudImgLen=dataUrl.length;
+          }
+        }catch(e){console.warn('cloud photo recovery failed',c.id,e);}
+      }
+      if(c.image)delete c.__hasImg;
+      else console.warn('image missing for card',c.id);
     }
     // _snap.image を抜いて保存していた場合 (共有投稿の保存カード)、
     // IndexedDB から復元した c.image を _snap 側にも戻しておく。
     // (フォールバック本文表示 resolveLiveCard が _snap.image を参照するため)
     if(c._snap && c._snap.__hasImg){
-      if(c.image)c._snap.image=c.image;
-      delete c._snap.__hasImg;
+      if(c.image){c._snap.image=c.image;delete c._snap.__hasImg;}
     }
   }));
   // マイグレーション後の localStorage 軽量化。一覧の表示(再描画)を先に通したいので、
